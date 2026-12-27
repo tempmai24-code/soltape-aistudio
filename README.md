@@ -11,13 +11,13 @@ The engine starts in **paper** mode. The dashboard is publicly readable. Trading
 - PostgreSQL (`DATABASE_URL`) for sessions, positions, the trade journal, and application logs
 - Redis (`REDIS_URL`) for journal and log pub/sub
 
-Grok Build provisions Postgres for a published app. Redis is not provisioned by Grok Build. Set `REDIS_URL` to a Redis instance the published app can reach. A Redis server that only listens on a Cloud Agent VM is not reachable from `https://soltape.apps.grok.bot`.
+Grok Build provisions Postgres for a published app. Redis is not provisioned by Grok Build. Set `REDIS_URL` to a Redis instance the published app can reach. A Redis server that only listens on a Cloud Agent VM is not reachable from `https://soltape.apps.grok.bot`. Upstash Redis requires TLS, so the value must be a `rediss://` URL.
 
 ## Secrets
 
 - `GEMINI_API_KEY` — optional AI risk scoring through the Gemini API free tier (`gemini-3.5-flash-lite`)
 - `CRON_SECRET` — required bearer secret for `/api/engine/cron`, which advances paper-trading ticks
-- `REDIS_URL` — Redis pub/sub
+- `REDIS_URL` — Redis pub/sub (`rediss://` for Upstash TLS)
 - `SOLTAPE_OWNER_PASSWORD` — unlocks owner trading controls
 - `SOLANA_SECRET_KEY` — live wallet (base58 or JSON byte array)
 - `SOLANA_RPC_URL` or `ALCHEMY_API_KEY` — Solana RPC for live swaps
