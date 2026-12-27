@@ -7,8 +7,7 @@
     "dev": "next dev --port 3000",
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start --port 3000",
-    "preview": "vite preview",
-    "clean": "rm -rf dist server.js .pglite",
+    "clean": "rm -rf .next dist server.js .pglite",
     "lint": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs"
   },
