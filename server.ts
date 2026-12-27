@@ -6,6 +6,8 @@ import { createServer as createViteServer } from "vite";
 import { getIdentity } from "./cursor/identity.ts";
 import { VALID_AGENTS } from "./src/server/constants.ts";
 import { formatApiError, runCommandModel, scoreTokenWithAi } from "./src/server/ai.ts";
+import { claimOrAuthorize } from "./src/server/authz.ts";
+import { allowRequest } from "./src/server/rateLimit.ts";
 import {
   closePosition,
   getEngineStatus,
@@ -35,10 +37,15 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 
-async function requireViewer(req: Request, res: Response) {
+async function requireOwner(req: Request, res: Response) {
   const identity = await getIdentity(req);
   if (!identity.verified) {
     res.status(401).json({ error: "unauthorized", reason: identity.reason });
+    return null;
+  }
+  const allowed = await claimOrAuthorize(identity);
+  if (!allowed) {
+    res.status(403).json({ error: "forbidden" });
     return null;
   }
   return identity;
@@ -50,21 +57,15 @@ async function createApp() {
 
   app.get("/api/health", async (_req, res) => {
     try {
-      const engine = await getEngineStatus();
-      res.json({
-        ok: true,
-        workerAlive: engine.workerAlive,
-        lastTickId: engine.lastTickId,
-        tradingMode: engine.tradingMode,
-        emergencyStop: engine.emergencyStop,
-      });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "health failed" });
+      await getEngineStatus();
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false });
     }
   });
 
   app.get("/api/engine/snapshot", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       const [session, engine, tape, logs, riskLimits] = await Promise.all([
@@ -96,7 +97,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/pause", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       await setRunning(false);
@@ -107,7 +108,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/resume", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       await setRunning(true);
@@ -118,7 +119,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/emergency-stop", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const flatten = Boolean(req.body?.flatten);
     const reason = String(req.body?.reason ?? "Operator emergency stop").slice(0, 180);
@@ -127,14 +128,14 @@ async function createApp() {
   });
 
   app.post("/api/engine/emergency-clear", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     await setEmergencyStop(false, "", false);
     res.json({ ok: true, engine: await getEngineStatus() });
   });
 
   app.post("/api/engine/mode", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const mode = req.body?.mode === "live" ? "live" : "paper";
     const confirm = String(req.body?.confirm ?? "");
@@ -147,7 +148,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/risk", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const body = req.body ?? {};
     const patch: Record<string, number> = {};
@@ -168,7 +169,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/agents", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const id = String(req.body?.id ?? "") as AgentId;
     if (!VALID_AGENTS.includes(id)) {
@@ -184,7 +185,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/core", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const body = req.body ?? {};
     const patch: Partial<CoreDecisionConfig> = {};
@@ -204,7 +205,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/buy", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       await manualBuy(String(req.body?.mint ?? ""));
@@ -215,7 +216,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/sell", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       await closePosition(String(req.body?.positionId ?? ""), String(req.body?.reason ?? "Manual sell"));
@@ -226,7 +227,7 @@ async function createApp() {
   });
 
   app.post("/api/engine/reset", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const capital = Number(req.body?.startingCapitalUsd ?? 500);
     await resetSession(capital);
@@ -234,7 +235,7 @@ async function createApp() {
   });
 
   app.get("/api/market/tape", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     try {
       res.json(await loadTape());
@@ -244,7 +245,7 @@ async function createApp() {
   });
 
   app.get("/api/market/quote", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
     const inputMint = String(req.query.inputMint ?? SOL_MINT);
     const outputMint = String(req.query.outputMint ?? "");
@@ -273,8 +274,12 @@ async function createApp() {
   });
 
   app.post("/api/core/score", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
+    if (!allowRequest(`score:${identity.sub}`, 12, 60_000)) {
+      res.status(429).json({ error: "AI scoring rate limit reached. Try again in a minute." });
+      return;
+    }
     try {
       const { token, agentVotes, marketContext } = req.body ?? {};
       if (!token || typeof token !== "object" || typeof token.symbol !== "string") {
@@ -295,8 +300,12 @@ async function createApp() {
   });
 
   app.post("/api/core/command", async (req, res) => {
-    const identity = await requireViewer(req, res);
+    const identity = await requireOwner(req, res);
     if (!identity) return;
+    if (!allowRequest(`command:${identity.sub}`, 20, 60_000)) {
+      res.status(429).json({ error: "Command rate limit reached. Try again in a minute." });
+      return;
+    }
     try {
       const userMessage = String(req.body?.message ?? "").trim().slice(0, 500);
       if (!userMessage) {

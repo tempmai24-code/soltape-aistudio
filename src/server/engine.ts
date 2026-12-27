@@ -130,18 +130,39 @@ export async function getRiskLimits(): Promise<RiskLimits> {
   };
 }
 
-async function ensureSession(): Promise<string> {
-  const existing = await sql<{ id: string }>(
-    "select id from trading_sessions where is_active = true limit 1",
+async function currentOwnerSub(): Promise<string | null> {
+  const rows = await sql<{ owner_sub: string | null }>(
+    "select owner_sub from engine_runtime where id = 1",
   );
-  if (existing[0]) return existing[0].id;
+  return rows[0]?.owner_sub ?? null;
+}
+
+async function ensureSession(): Promise<string> {
+  const ownerSub = await currentOwnerSub();
+  const existing = await sql<{ id: string }>(
+    `select id from trading_sessions
+     where is_active = true
+       and (owner_sub is not distinct from $1 or owner_sub is null)
+     order by created_at desc
+     limit 1`,
+    [ownerSub],
+  );
+  if (existing[0]) {
+    if (ownerSub) {
+      await sql(
+        "update trading_sessions set owner_sub = $2 where id = $1 and owner_sub is null",
+        [existing[0].id, ownerSub],
+      );
+    }
+    return existing[0].id;
+  }
 
   const id = randomUUID();
   await withTransaction(async (query) => {
     await query(
-      `insert into trading_sessions (id, starting_capital_usd, cash_usd, started_at, is_active)
-       values ($1, 500, 500, now(), true)`,
-      [id],
+      `insert into trading_sessions (id, starting_capital_usd, cash_usd, started_at, is_active, owner_sub)
+       values ($1, 500, 500, now(), true, $2)`,
+      [id, ownerSub],
     );
     for (const cfg of DEFAULT_AGENT_CONFIGS) {
       await query(
@@ -1137,14 +1158,15 @@ export async function closePosition(positionId: string, reason: string): Promise
 
 export async function resetSession(startingCapitalUsd: number): Promise<void> {
   const capital = Math.max(50, Math.min(1_000_000, startingCapitalUsd));
+  const ownerSub = await currentOwnerSub();
   await sql("update trading_sessions set is_active = false where is_active = true");
   await sql("delete from cooldowns");
   const id = randomUUID();
   await withTransaction(async (query) => {
     await query(
-      `insert into trading_sessions (id, starting_capital_usd, cash_usd, started_at, is_active)
-       values ($1,$2,$2,now(),true)`,
-      [id, capital],
+      `insert into trading_sessions (id, starting_capital_usd, cash_usd, started_at, is_active, owner_sub)
+       values ($1,$2,$2,now(),true,$3)`,
+      [id, capital, ownerSub],
     );
     for (const cfg of DEFAULT_AGENT_CONFIGS) {
       await query(
