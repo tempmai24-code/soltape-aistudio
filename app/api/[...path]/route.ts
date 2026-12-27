@@ -94,6 +94,14 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
   }
 
   if (method === "POST" && route === "/owner/unlock") {
+    if (
+      !isSameOriginHeaders({
+        site: request.headers.get("sec-fetch-site") ?? "",
+        origin: request.headers.get("origin") ?? "",
+      })
+    ) {
+      return json({ error: "forbidden" }, 403);
+    }
     if (!ownerPasswordConfigured()) {
       return json({ error: "Owner controls are locked until the owner password is set." }, 403);
     }
@@ -117,7 +125,10 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
   if ((method === "GET" || method === "POST") && route === "/engine/cron") {
     const secret = process.env.CRON_SECRET?.trim() ?? "";
     const auth = request.headers.get("authorization") ?? "";
-    if (secret && auth !== `Bearer ${secret}`) {
+    if (!secret) {
+      return json({ error: "CRON_SECRET is required before the engine can advance." }, 503);
+    }
+    if (auth !== `Bearer ${secret}`) {
       return json({ error: "unauthorized" }, 401);
     }
     await pulseEngine(12);
@@ -127,7 +138,6 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
 
   if (method === "GET" && route === "/engine/snapshot") {
     try {
-      await pulseEngine(3);
       const [session, engine, tape, logs, riskLimits] = await Promise.all([
         loadSessionState(),
         getEngineStatus(),
@@ -142,11 +152,17 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
         recentLogs(40),
         getRiskLimits(),
       ]);
+      const publicLogs = logs.map((entry) => ({
+        logged_at: entry.logged_at,
+        level: entry.level,
+        source: entry.source,
+        message: entry.message,
+      }));
       return json({
         session,
         engine,
         tape,
-        logs,
+        logs: publicLogs,
         riskLimits,
         viewer: { name: "Public viewer" },
       });
@@ -156,6 +172,9 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
   }
 
   if (method === "GET" && route === "/market/tape") {
+    if (!allowRequest(`tape:${request.headers.get("x-forwarded-for") ?? "local"}`, 30, 60_000)) {
+      return json({ error: "Market tape rate limit reached. Try again in a minute." }, 429);
+    }
     try {
       return json(await loadTape());
     } catch (err) {
@@ -164,6 +183,9 @@ async function handle(request: NextRequest, path: string[]): Promise<Response> {
   }
 
   if (method === "GET" && route === "/market/quote") {
+    if (!allowRequest(`quote:${request.headers.get("x-forwarded-for") ?? "local"}`, 20, 60_000)) {
+      return json({ error: "Quote rate limit reached. Try again in a minute." }, 429);
+    }
     const inputMint = String(request.nextUrl.searchParams.get("inputMint") ?? SOL_MINT);
     const outputMint = String(request.nextUrl.searchParams.get("outputMint") ?? "");
     const amountRaw = String(request.nextUrl.searchParams.get("amount") ?? "100000000");

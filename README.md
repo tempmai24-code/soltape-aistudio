@@ -16,6 +16,7 @@ Grok Build provisions Postgres for a published app. Redis is not provisioned by 
 ## Secrets
 
 - `GEMINI_API_KEY` — optional AI risk scoring through the Gemini API free tier (`gemini-3.5-flash-lite`)
+- `CRON_SECRET` — required bearer secret for `/api/engine/cron`, which advances paper-trading ticks
 - `REDIS_URL` — Redis pub/sub
 - `SOLTAPE_OWNER_PASSWORD` — unlocks owner trading controls
 - `SOLANA_SECRET_KEY` — live wallet (base58 or JSON byte array)
