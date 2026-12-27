@@ -469,10 +469,11 @@ async function recoverPendingIntents(sessionId: string): Promise<void> {
   }
 }
 
-async function dailyStats(sessionId: string): Promise<{ trades: number; pnl: number; liveSol: number }> {
-  const rows = await sql<{ trades: string; pnl: string }>(
+async function dailyStats(sessionId: string): Promise<{ trades: number; pnl: number; liveUsd: number }> {
+  const rows = await sql<{ trades: string; pnl: string; live_usd: string }>(
     `select count(*)::text as trades,
-            coalesce(sum(case when side = 'SELL' then pnl_usd else 0 end), 0)::text as pnl
+            coalesce(sum(case when side = 'SELL' then pnl_usd else 0 end), 0)::text as pnl,
+            coalesce(sum(case when mode = 'live' and side = 'BUY' then notional_usd else 0 end), 0)::text as live_usd
      from trades
      where session_id = $1 and executed_at >= date_trunc('day', now())`,
     [sessionId],
@@ -480,7 +481,7 @@ async function dailyStats(sessionId: string): Promise<{ trades: number; pnl: num
   return {
     trades: num(rows[0]?.trades, 0),
     pnl: num(rows[0]?.pnl, 0),
-    liveSol: 0,
+    liveUsd: num(rows[0]?.live_usd, 0),
   };
 }
 
@@ -592,8 +593,18 @@ async function executeBuy(params: {
       return false;
     }
     const solPrice = await fetchSolPriceUsd();
-    if (notional / solPrice > limits.liveMaxTradeSol) {
+    const tradeSol = notional / Math.max(solPrice, 1);
+    if (tradeSol > limits.liveMaxTradeSol) {
       await logEvent("warn", "risk", "Live trade exceeds SOL cap", { notional, solPrice });
+      return false;
+    }
+    const spentSol = stats.liveUsd / Math.max(solPrice, 1);
+    if (spentSol + tradeSol > limits.liveMaxDailySol) {
+      await logEvent("warn", "risk", "Live daily SOL cap reached", {
+        spentSol,
+        tradeSol,
+        liveMaxDailySol: limits.liveMaxDailySol,
+      });
       return false;
     }
   }
