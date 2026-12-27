@@ -381,7 +381,7 @@ export async function getEngineStatus(): Promise<EngineStatus> {
   const runtime = await getRuntime();
   const heartbeatAt = runtime.heartbeat_at ? new Date(runtime.heartbeat_at).toISOString() : null;
   const workerAlive = Boolean(
-    runtime.heartbeat_at && Date.now() - new Date(runtime.heartbeat_at).getTime() < 15_000,
+    runtime.heartbeat_at && Date.now() - new Date(runtime.heartbeat_at).getTime() < 120_000,
   );
   return {
     running: Boolean(runtime.running) && !runtime.emergency_stop,
@@ -852,7 +852,7 @@ async function maybeScoreAi(session: SessionState, token: TokenSnapshot, votes: 
   if (session.aiScoresByMint[token.address]) return;
   if (aiInFlight || Date.now() < aiBackoffUntil) return;
   if (rawFusion < Math.max(52, session.coreConfig.fusionThreshold - 10)) return;
-  if (!process.env.GROK_API_KEY) return;
+  if (!process.env.GEMINI_API_KEY) return;
   aiInFlight = true;
   try {
     const openValue = session.positions.reduce((s, p) => s + p.qty * p.currentPrice, 0);
@@ -989,6 +989,21 @@ export async function runTick(): Promise<void> {
     });
   } finally {
     ticking = false;
+  }
+}
+
+export async function pulseEngine(maxTicks = 4): Promise<void> {
+  const runtime = await getRuntime();
+  if (runtime.emergency_stop) return;
+  if (!runtime.running && num(runtime.last_tick_id, 0) === 0) {
+    await sql("update engine_runtime set running = true, updated_at = now() where id = 1 and emergency_stop = false");
+  }
+  const latest = await getRuntime();
+  if (!latest.running) return;
+  const last = latest.last_tick_at ? new Date(latest.last_tick_at).getTime() : 0;
+  const due = Math.min(maxTicks, Math.max(1, Math.floor((Date.now() - last) / TICK_MS) || 1));
+  for (let i = 0; i < due; i += 1) {
+    await runTick();
   }
 }
 

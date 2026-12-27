@@ -17,13 +17,20 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function readCookie(req: Request, name: string): string {
-  const raw = String(req.headers.cookie ?? "");
+function readCookieHeader(raw: string, name: string): string {
   for (const part of raw.split(";")) {
     const [key, ...rest] = part.trim().split("=");
     if (key === name) return decodeURIComponent(rest.join("="));
   }
   return "";
+}
+
+function readCookie(req: Request, name: string): string {
+  return readCookieHeader(String(req.headers.cookie ?? ""), name);
+}
+
+export function readCookieFromHeader(cookieHeader: string | null, name = COOKIE): string {
+  return readCookieHeader(String(cookieHeader ?? ""), name);
 }
 
 export function passwordsMatch(candidate: string): boolean {
@@ -39,11 +46,48 @@ export function passwordsMatch(candidate: string): boolean {
 }
 
 export function isSameOriginWrite(req: Request): boolean {
-  const site = String(req.headers["sec-fetch-site"] ?? "");
-  if (site === "same-origin" || site === "none") return true;
-  if (site) return false;
-  const origin = String(req.headers.origin ?? "");
-  return origin !== "" && origin !== "null";
+  return isSameOriginHeaders({
+    site: String(req.headers["sec-fetch-site"] ?? ""),
+    origin: String(req.headers.origin ?? ""),
+  });
+}
+
+export function isSameOriginHeaders(input: { site: string; origin: string }): boolean {
+  if (input.site === "same-origin" || input.site === "none") return true;
+  if (input.site) return false;
+  return input.origin !== "" && input.origin !== "null";
+}
+
+export function ownerSessionCookie(token: string): string {
+  return `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_MS / 1000)}`;
+}
+
+export function clearOwnerSessionCookie(): string {
+  return `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
+export async function createOwnerSessionToken(): Promise<string> {
+  const token = randomBytes(32).toString("hex");
+  await sql("delete from owner_sessions where expires_at < now()");
+  await sql(
+    "insert into owner_sessions (token_hash, expires_at) values ($1, now() + interval '12 hours')",
+    [hashToken(token)],
+  );
+  return token;
+}
+
+export async function deleteOwnerSessionToken(token: string): Promise<void> {
+  if (!token) return;
+  await sql("delete from owner_sessions where token_hash = $1", [hashToken(token)]);
+}
+
+export async function hasOwnerSessionToken(token: string): Promise<boolean> {
+  if (!ownerPasswordConfigured() || !token) return false;
+  const rows = await sql<{ token_hash: string }>(
+    "select token_hash from owner_sessions where token_hash = $1 and expires_at > now()",
+    [hashToken(token)],
+  );
+  return Boolean(rows[0]);
 }
 
 export async function createOwnerSession(res: Response): Promise<void> {

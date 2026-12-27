@@ -1,60 +1,73 @@
 import type { AiRiskScore, TokenSnapshot } from "../types";
 import { clamp } from "./market";
 
-const GROK_API_URL = "https://api.x.ai/v1/chat/completions";
-const GROK_MODEL = "grok-4.7";
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"] as const;
 
-function getGrokApiKey(): string {
-  const apiKey = process.env.GROK_API_KEY?.trim() ?? "";
-  if (!apiKey) throw new Error("GROK_API_KEY is not configured in the server environment.");
+function getGeminiApiKey(): string {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured in the server environment.");
   return apiKey;
 }
 
 function extractJsonObject(text: string | undefined): Record<string, unknown> {
   const cleaned = (text ?? "").trim();
-  if (!cleaned) throw new Error("Empty response received from Grok.");
+  if (!cleaned) throw new Error("Empty response received from Gemini.");
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
   return JSON.parse(fenced?.[1] ?? cleaned) as Record<string, unknown>;
 }
 
 export function formatApiError(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : "Unexpected server error.";
-  if (msg.includes("GROK_API_KEY")) {
-    return { status: 503, message: "AI scoring requires a server-side Grok API key." };
+  if (msg.includes("GEMINI_API_KEY")) {
+    return { status: 503, message: "AI scoring requires a server-side Gemini API key." };
   }
   if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-    return { status: 429, message: "Grok rate limit reached. Try again in a few seconds." };
+    return { status: 429, message: "Gemini rate limit reached. Try again in a few seconds." };
   }
-  if (msg.includes("401") || msg.includes("403") || msg.includes("invalid") || msg.includes("API_KEY")) {
-    return { status: 403, message: "Grok API key was rejected." };
+  if (msg.includes("401") || msg.includes("403") || msg.includes("API_KEY") || msg.includes("PERMISSION_DENIED")) {
+    return { status: 403, message: "Gemini API key was rejected." };
   }
   return { status: 502, message: msg };
 }
 
-async function grokJson(system: string, user: string): Promise<Record<string, unknown>> {
-  const res = await fetch(GROK_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getGrokApiKey()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: GROK_MODEL,
-      temperature: 0.2,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`Grok API HTTP ${res.status}`);
+async function geminiJson(system: string, user: string): Promise<Record<string, unknown>> {
+  const apiKey = getGeminiApiKey();
+  let lastError = "Gemini request failed.";
+  for (const model of GEMINI_MODELS) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: user }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        }),
+      },
+    );
+    if (res.status === 429) {
+      throw new Error("RESOURCE_EXHAUSTED");
+    }
+    if (res.status === 404) {
+      lastError = `Gemini model ${model} is unavailable.`;
+      continue;
+    }
+    if (!res.ok) {
+      throw new Error(`Gemini API HTTP ${res.status}`);
+    }
+    const payload = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    return extractJsonObject(payload.candidates?.[0]?.content?.parts?.[0]?.text);
   }
-  const payload = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return extractJsonObject(payload.choices?.[0]?.message?.content);
+  throw new Error(lastError);
 }
 
 export async function scoreTokenWithAi(input: {
@@ -82,7 +95,7 @@ export async function scoreTokenWithAi(input: {
     marketContext,
   };
 
-  const parsed = await grokJson(
+  const parsed = await geminiJson(
     "You are the asynchronous Warm-Path Risk Scorer for SolTape, a Solana DEX trading cockpit. Evaluate liquidity-to-FDV ratio, 5m buy/sell pressure, velocity sustainability, boost manipulation risk, and multi-agent consensus. Be concise, quantitative, and conservative against rugs. Never claim certainty of profit. Return JSON with keys riskModifier, conviction, verdict, reasoning, keyRisk. verdict must be BOOST, NEUTRAL, CAUTION, or VETO.",
     `Evaluate this live Solana token snapshot and return a risk-adjusted modifier for the fast deterministic core gate:\n${JSON.stringify(safeSummary)}`,
   );
@@ -107,7 +120,7 @@ export async function scoreTokenWithAi(input: {
 
 export async function runCommandModel(message: string, state: unknown): Promise<Record<string, unknown>> {
   const started = Date.now();
-  const parsed = await grokJson(
+  const parsed = await geminiJson(
     "You are SolTape, an intelligent controller for an 8-agent Solana DEX trading cockpit (agents: FEED, RANK, SURGE, ALPHA, COPY, HOLD, WHALE, DEV). Help the user inspect PnL, explain Core decisions, or safely tune strategy config parameters. Only return configPatch or agentPatches when the user asks to change settings, rules, risk limits, or agents. Keep reply concise (2-4 sentences max) and practical. Never enable live trading. Return JSON with keys reply, pauseToggle, configPatch, agentPatches. pauseToggle must be none, pause, or resume.",
     `User command: "${message}"\nCurrent cockpit state:\n${JSON.stringify(state ?? {})}`,
   );
