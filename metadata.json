@@ -1,0 +1,6 @@
+{
+  "name": "SolTape",
+  "description": "8-agent Solana DEX trading automation cockpit and HFT blueprint powered by live DexScreener feeds, Jupiter quotes, and hybrid AI scoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
