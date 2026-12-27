@@ -4,7 +4,7 @@ Server-side 8-agent Solana trading cockpit. The FEED, RANK, SURGE, ALPHA, COPY, 
 
 ## Default mode
 
-The engine starts in **paper** mode. Live trading stays off until an authenticated operator types `ENABLE LIVE TRADING` and the wallet secrets are present.
+The engine starts in **paper** mode. The dashboard is publicly readable. Trading controls stay locked until the owner unlocks them with `SOLTAPE_OWNER_PASSWORD`. Live trading stays off until the owner types `ENABLE LIVE TRADING` and the wallet secrets are present.
 
 ## Required services
 

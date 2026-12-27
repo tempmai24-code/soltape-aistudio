@@ -114,7 +114,10 @@ export default function App() {
   const [liveConfirm, setLiveConfirm] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [logs, setLogs] = useState<Snapshot['logs']>([]);
-  const [viewerName, setViewerName] = useState('Viewer');
+  const [viewerName, setViewerName] = useState('Public viewer');
+  const [ownerUnlocked, setOwnerUnlocked] = useState(false);
+  const [controlsConfigured, setControlsConfigured] = useState(false);
+  const [ownerPassword, setOwnerPassword] = useState('');
 
   const isRunning = Boolean(engine?.running);
   const lastVotes = engine?.lastVotes ?? INITIAL_VOTES;
@@ -132,20 +135,31 @@ export default function App() {
     setFeedError(data.tape.warning ? String(data.tape.warning) : null);
     setTickCount(data.engine.lastTickId);
     setLogs(data.logs ?? []);
-    setViewerName(data.viewer?.name || 'Viewer');
+    setViewerName(data.viewer?.name || 'Public viewer');
     setFeedLoading(false);
+  }, []);
+
+  const refreshOwnerStatus = useCallback(async () => {
+    try {
+      const status = await apiGet<{ controlsConfigured: boolean; unlocked: boolean }>('/api/owner/status');
+      setControlsConfigured(Boolean(status.controlsConfigured));
+      setOwnerUnlocked(Boolean(status.unlocked));
+    } catch {
+      setOwnerUnlocked(false);
+    }
   }, []);
 
   const refreshSnapshot = useCallback(async () => {
     try {
       const data = await apiGet<Snapshot>('/api/engine/snapshot');
       applySnapshot(data);
+      await refreshOwnerStatus();
       setActionError(null);
     } catch (err) {
       setFeedError(err instanceof Error ? err.message : 'Unable to reach the trading engine.');
       setFeedLoading(false);
     }
-  }, [applySnapshot]);
+  }, [applySnapshot, refreshOwnerStatus]);
 
   useEffect(() => {
     void refreshSnapshot();
@@ -178,6 +192,10 @@ export default function App() {
 
   const closePosition = useCallback(
     async (positionId: string, reason: string) => {
+      if (!ownerUnlocked) {
+        setActionError('Unlock owner controls to close a position.');
+        return;
+      }
       try {
         await apiPost('/api/engine/sell', { positionId, reason });
         await refreshSnapshot();
@@ -185,11 +203,15 @@ export default function App() {
         setActionError(err instanceof Error ? err.message : 'Unable to close position.');
       }
     },
-    [refreshSnapshot],
+    [ownerUnlocked, refreshSnapshot],
   );
 
   const manualPaperBuy = useCallback(
     async (token: TokenSnapshot) => {
+      if (!ownerUnlocked) {
+        setActionError('Unlock owner controls to place a trade.');
+        return;
+      }
       try {
         await apiPost('/api/engine/buy', { mint: token.address });
         await refreshSnapshot();
@@ -197,7 +219,7 @@ export default function App() {
         setActionError(err instanceof Error ? err.message : 'Unable to buy.');
       }
     },
-    [refreshSnapshot],
+    [ownerUnlocked, refreshSnapshot],
   );
 
   const updateAgent = useCallback(
@@ -224,6 +246,22 @@ export default function App() {
     },
     [refreshSnapshot],
   );
+
+  const unlockOwner = useCallback(async () => {
+    try {
+      await apiPost('/api/owner/unlock', { password: ownerPassword });
+      setOwnerPassword('');
+      await refreshOwnerStatus();
+      setActionError(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to unlock owner controls.');
+    }
+  }, [ownerPassword, refreshOwnerStatus]);
+
+  const lockOwner = useCallback(async () => {
+    await apiPost('/api/owner/lock');
+    await refreshOwnerStatus();
+  }, [refreshOwnerStatus]);
 
   const toggleRunning = useCallback(async () => {
     try {
@@ -260,6 +298,10 @@ export default function App() {
   }, [refreshSnapshot]);
 
   const handleSendCommand = useCallback(async (text: string) => {
+    if (!ownerUnlocked) {
+      setActionError('Unlock owner controls to send commands.');
+      return;
+    }
     const userMsg: CommandMessage = {
       id: `cmd-u-${Date.now()}`,
       role: 'user',
@@ -333,7 +375,7 @@ export default function App() {
     } finally {
       setCommandLoading(false);
     }
-  }, [isRunning, refreshSnapshot, session]);
+  }, [isRunning, ownerUnlocked, refreshSnapshot, session]);
 
   const openValueUsd = useMemo(
     () => session.positions.reduce((sum, p) => sum + p.qty * p.currentPrice, 0),
@@ -376,55 +418,85 @@ export default function App() {
       <section className="rounded-2xl border border-[#1d262b] bg-[#101518] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-xs text-[#8b9aa4]">Signed in as {viewerName}</div>
+            <div className="text-xs text-[#8b9aa4]">{ownerUnlocked ? 'Owner controls unlocked' : viewerName}</div>
             <div className="mt-1 text-sm font-medium text-[#f3f6f8]">
               Server worker {engine?.workerAlive ? 'alive' : 'waiting'} · tick {engine?.lastTickId ?? 0}
               {engine?.redisOk ? ' · Redis pub/sub on' : ' · Redis offline'}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {engine?.emergencyStop ? (
-              <button
-                type="button"
-                onClick={() => void clearEmergencyStop()}
-                className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer"
-              >
-                Clear emergency stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void triggerEmergencyStop()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f43f5e] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-              >
-                <OctagonX className="h-3.5 w-3.5" />
-                Emergency stop
-              </button>
-            )}
-            {engine?.tradingMode === 'live' ? (
-              <button
-                type="button"
-                onClick={() => void switchToPaper()}
-                className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer"
-              >
-                Switch to paper
-              </button>
-            ) : (
+            {!ownerUnlocked ? (
               <div className="flex items-center gap-2">
                 <input
-                  value={liveConfirm}
-                  onChange={(e) => setLiveConfirm(e.target.value)}
-                  placeholder="ENABLE LIVE TRADING"
-                  className="w-44 rounded-lg border border-[#27333a] bg-[#0b1013] px-2 py-1.5 text-[11px] text-[#f3f6f8]"
+                  type="password"
+                  value={ownerPassword}
+                  onChange={(e) => setOwnerPassword(e.target.value)}
+                  placeholder={controlsConfigured ? 'Owner password' : 'Controls locked'}
+                  disabled={!controlsConfigured}
+                  className="w-40 rounded-lg border border-[#27333a] bg-[#0b1013] px-2 py-1.5 text-[11px] text-[#f3f6f8]"
                 />
                 <button
                   type="button"
-                  onClick={() => void enableLive()}
-                  className="rounded-lg border border-[#f59e0b]/40 px-3 py-1.5 text-xs text-[#fde68a] cursor-pointer"
+                  onClick={() => void unlockOwner()}
+                  disabled={!controlsConfigured}
+                  className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer disabled:opacity-50"
                 >
-                  Enable live
+                  Unlock controls
                 </button>
               </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void lockOwner()}
+                  className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer"
+                >
+                  Lock controls
+                </button>
+                {engine?.emergencyStop ? (
+                  <button
+                    type="button"
+                    onClick={() => void clearEmergencyStop()}
+                    className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer"
+                  >
+                    Clear emergency stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void triggerEmergencyStop()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#f43f5e] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <OctagonX className="h-3.5 w-3.5" />
+                    Emergency stop
+                  </button>
+                )}
+                {engine?.tradingMode === 'live' ? (
+                  <button
+                    type="button"
+                    onClick={() => void switchToPaper()}
+                    className="rounded-lg border border-[#27333a] px-3 py-1.5 text-xs text-[#f3f6f8] cursor-pointer"
+                  >
+                    Switch to paper
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={liveConfirm}
+                      onChange={(e) => setLiveConfirm(e.target.value)}
+                      placeholder="ENABLE LIVE TRADING"
+                      className="w-44 rounded-lg border border-[#27333a] bg-[#0b1013] px-2 py-1.5 text-[11px] text-[#f3f6f8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void enableLive()}
+                      className="rounded-lg border border-[#f59e0b]/40 px-3 py-1.5 text-xs text-[#fde68a] cursor-pointer"
+                    >
+                      Enable live
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -561,13 +633,15 @@ export default function App() {
                         </div>
                         <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
                           <span className={unrealized >= 0 ? 'text-[#22c55e]' : 'text-[#f43f5e]'}>{formatPct(pct)}</span>
-                          <button
-                            type="button"
-                            onClick={() => void closePosition(pos.id, 'Quick close')}
-                            className="rounded border border-[#27333a] px-2 py-0.5 font-sans text-[11px] text-[#d5dee4] hover:border-[#f43f5e]/50 hover:text-[#fda4af] cursor-pointer"
-                          >
-                            Close
-                          </button>
+                          {ownerUnlocked && (
+                            <button
+                              type="button"
+                              onClick={() => void closePosition(pos.id, 'Quick close')}
+                              className="rounded border border-[#27333a] px-2 py-0.5 font-sans text-[11px] text-[#d5dee4] hover:border-[#f43f5e]/50 hover:text-[#fda4af] cursor-pointer"
+                            >
+                              Close
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -643,7 +717,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => void toggleRunning()}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              disabled={!ownerUnlocked}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
                 isRunning ? 'border border-[#27333a] bg-[#101518] text-[#f3f6f8] hover:bg-[#151c21]' : 'bg-[#22c55e] text-[#070a0c] hover:opacity-90'
               }`}
             >

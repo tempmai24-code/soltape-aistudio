@@ -3,11 +3,18 @@ import express, { Request, Response } from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
-import { getIdentity } from "./cursor/identity.ts";
 import { VALID_AGENTS } from "./src/server/constants.ts";
 import { formatApiError, runCommandModel, scoreTokenWithAi } from "./src/server/ai.ts";
-import { claimOrAuthorize } from "./src/server/authz.ts";
 import { allowRequest } from "./src/server/rateLimit.ts";
+import {
+  clearOwnerSession,
+  createOwnerSession,
+  hasOwnerSession,
+  isSameOriginWrite,
+  ownerPasswordConfigured,
+  passwordsMatch,
+  requireOwnerControl,
+} from "./src/server/ownerAuth.ts";
 import {
   closePosition,
   getEngineStatus,
@@ -38,17 +45,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 
 async function requireOwner(req: Request, res: Response) {
-  const identity = await getIdentity(req);
-  if (!identity.verified) {
-    res.status(401).json({ error: "unauthorized", reason: identity.reason });
-    return null;
-  }
-  const allowed = await claimOrAuthorize(identity);
-  if (!allowed) {
-    res.status(403).json({ error: "forbidden" });
-    return null;
-  }
-  return identity;
+  return requireOwnerControl(req, res);
 }
 
 async function createApp() {
@@ -64,9 +61,42 @@ async function createApp() {
     }
   });
 
-  app.get("/api/engine/snapshot", async (req, res) => {
-    const identity = await requireOwner(req, res);
-    if (!identity) return;
+  app.get("/api/owner/status", async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      controlsConfigured: ownerPasswordConfigured(),
+      unlocked: await hasOwnerSession(req),
+    });
+  });
+
+  app.post("/api/owner/unlock", async (req, res) => {
+    if (!isSameOriginWrite(req) && process.env.NODE_ENV === "production") {
+      res.status(403).json({ error: "forbidden" });
+      return;
+    }
+    if (!ownerPasswordConfigured()) {
+      res.status(403).json({ error: "Owner controls are locked until the owner password is set." });
+      return;
+    }
+    if (!allowRequest(`unlock:${req.ip ?? "local"}`, 8, 60_000)) {
+      res.status(429).json({ error: "Too many unlock attempts. Try again in a minute." });
+      return;
+    }
+    const password = String(req.body?.password ?? "");
+    if (!passwordsMatch(password)) {
+      res.status(401).json({ error: "Owner password was not accepted." });
+      return;
+    }
+    await createOwnerSession(res);
+    res.json({ ok: true, unlocked: true });
+  });
+
+  app.post("/api/owner/lock", async (req, res) => {
+    await clearOwnerSession(req, res);
+    res.json({ ok: true, unlocked: false });
+  });
+
+  app.get("/api/engine/snapshot", async (_req, res) => {
     try {
       const [session, engine, tape, logs, riskLimits] = await Promise.all([
         loadSessionState(),
@@ -82,14 +112,17 @@ async function createApp() {
         recentLogs(40),
         getRiskLimits(),
       ]);
-      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Cache-Control", "no-store");
       res.json({
         session,
-        engine,
+        engine: {
+          ...engine,
+          liveWalletConfigured: Boolean(engine.liveWalletConfigured),
+        },
         tape,
         logs,
         riskLimits,
-        viewer: { name: identity.name, kind: identity.kind },
+        viewer: { name: "Public viewer" },
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "snapshot failed" });
@@ -234,9 +267,7 @@ async function createApp() {
     res.json({ ok: true, session: await loadSessionState() });
   });
 
-  app.get("/api/market/tape", async (req, res) => {
-    const identity = await requireOwner(req, res);
-    if (!identity) return;
+  app.get("/api/market/tape", async (_req, res) => {
     try {
       res.json(await loadTape());
     } catch (err) {
@@ -245,8 +276,6 @@ async function createApp() {
   });
 
   app.get("/api/market/quote", async (req, res) => {
-    const identity = await requireOwner(req, res);
-    if (!identity) return;
     const inputMint = String(req.query.inputMint ?? SOL_MINT);
     const outputMint = String(req.query.outputMint ?? "");
     const amountRaw = String(req.query.amount ?? "100000000");
@@ -276,7 +305,7 @@ async function createApp() {
   app.post("/api/core/score", async (req, res) => {
     const identity = await requireOwner(req, res);
     if (!identity) return;
-    if (!allowRequest(`score:${identity.sub}`, 12, 60_000)) {
+    if (!allowRequest("score:owner", 12, 60_000)) {
       res.status(429).json({ error: "AI scoring rate limit reached. Try again in a minute." });
       return;
     }
@@ -302,7 +331,7 @@ async function createApp() {
   app.post("/api/core/command", async (req, res) => {
     const identity = await requireOwner(req, res);
     if (!identity) return;
-    if (!allowRequest(`command:${identity.sub}`, 20, 60_000)) {
+    if (!allowRequest("command:owner", 20, 60_000)) {
       res.status(429).json({ error: "Command rate limit reached. Try again in a minute." });
       return;
     }
