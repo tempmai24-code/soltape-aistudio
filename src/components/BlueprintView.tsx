@@ -15,7 +15,7 @@ export function BlueprintView() {
           Production HFT architecture & latency blueprint
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#8b9aa4]">
-          SolTape runs in the browser on live DexScreener and Jupiter feeds with zero risk. Below is the complete blueprint to evolve this exact 8-agent-to-1-core model into a sub-second Solana execution engine using Rust, Yellowstone gRPC, and Jito regional bundles.
+          SolTape runs the 8-agent Core on the server against live DexScreener and Jupiter feeds. Paper mode is the default. Below is the blueprint to evolve this model into a sub-second Solana execution engine using Rust, Yellowstone gRPC, and Jito regional bundles.
         </p>
       </header>
 
@@ -45,7 +45,7 @@ export function BlueprintView() {
 
 ┌─────────────────────────────────────────────────────────────────────┐
 │ WARM / COLD PATH  (Async Out-of-Band Workers)                       │
-│   • Gemini / ONNX scores token metadata, rug clusters & boosts      │
+│   • Gemini / ONNX scores token metadata, rug clusters & boosts     │
 │   • Publishes AI Risk Modifiers back to shared memory / Redis       │
 │   • ClickHouse archives raw slot events for strategy replay         │
 └─────────────────────────────────────────────────────────────────────┘`}

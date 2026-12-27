@@ -37,7 +37,7 @@ export function WalletView({
           Paper wallet & open bags
         </h1>
         <p className="mt-0.5 text-xs text-[#8b9aa4]">
-          Zero-risk simulated Solana vault. Real market prices update mark-to-market equity continuously.
+          Server-side vault marked to live Solana prices. Paper mode stays on until live trading is explicitly enabled.
         </p>
       </div>
 
