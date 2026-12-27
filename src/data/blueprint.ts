@@ -93,7 +93,7 @@ export const STACK_MATRIX: StackRow[] = [
   },
   {
     layer: 'AI Intelligence',
-    cockpitApp: 'Server-side Gemini Interactions API (gemini-helium)',
+    cockpitApp: 'Server-side Grok API (grok-4.7)',
     productionHft: 'Async worker updating cached AI Risk Modifiers + ONNX models',
     whyItMatters: 'Adds rug/narrative context without blocking execution latency.',
   },

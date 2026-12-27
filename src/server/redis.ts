@@ -14,7 +14,7 @@ const cache = globalThis as unknown as {
 };
 
 export function redisConfigured(): boolean {
-  return redisUrl !== "" || process.env.NODE_ENV !== "production";
+  return resolvedRedisUrl() !== "";
 }
 
 function resolvedRedisUrl(): string {
@@ -22,7 +22,7 @@ function resolvedRedisUrl(): string {
   if (process.env.NODE_ENV === "production" && (process.env.CURSOR_APP_ID?.trim() ?? "") !== "") {
     return "";
   }
-  return "redis://127.0.0.1:6379";
+  return process.env.REDIS_URL?.trim() || "";
 }
 
 export async function getRedis(): Promise<RedisClientType | null> {

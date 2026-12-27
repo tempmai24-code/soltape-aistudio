@@ -45,7 +45,7 @@ export function BlueprintView() {
 
 ┌─────────────────────────────────────────────────────────────────────┐
 │ WARM / COLD PATH  (Async Out-of-Band Workers)                       │
-│   • Gemini / ONNX scores token metadata, rug clusters & boosts      │
+│   • Grok / ONNX scores token metadata, rug clusters & boosts       │
 │   • Publishes AI Risk Modifiers back to shared memory / Redis       │
 │   • ClickHouse archives raw slot events for strategy replay         │
 └─────────────────────────────────────────────────────────────────────┘`}

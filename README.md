@@ -11,12 +11,13 @@ The engine starts in **paper** mode. The dashboard is publicly readable. Trading
 - PostgreSQL (`DATABASE_URL`) for sessions, positions, the trade journal, and application logs
 - Redis (`REDIS_URL`) for journal and log pub/sub
 
-Grok Build provisions Postgres for a published app. Redis is not provisioned by Grok Build; set `REDIS_URL` to an external Redis instance.
+Grok Build provisions Postgres for a published app. Redis is not provisioned by Grok Build. Set `REDIS_URL` to a Redis instance the published app can reach. A Redis server that only listens on a Cloud Agent VM is not reachable from `https://soltape.apps.grok.bot`.
 
 ## Secrets
 
-- `GEMINI_API_KEY` — optional AI risk scoring
+- `GROK_API_KEY` — optional AI risk scoring through the Grok API
 - `REDIS_URL` — Redis pub/sub
+- `SOLTAPE_OWNER_PASSWORD` — unlocks owner trading controls
 - `SOLANA_SECRET_KEY` — live wallet (base58 or JSON byte array)
 - `SOLANA_RPC_URL` or `ALCHEMY_API_KEY` — Solana RPC for live swaps
 - `JUPITER_API_KEY` — optional Jupiter API key
@@ -32,7 +33,7 @@ npm run dev
 ## Enable live trading
 
 1. Bind the wallet and RPC secrets.
-2. Open the private dashboard.
+2. Unlock owner controls.
 3. Type `ENABLE LIVE TRADING` and click Enable live.
 
 Emergency stop pauses the worker and flattens open positions. Risk limits cap trade size, daily loss, daily trade count, and live SOL size.

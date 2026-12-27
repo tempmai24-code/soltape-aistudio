@@ -852,7 +852,7 @@ async function maybeScoreAi(session: SessionState, token: TokenSnapshot, votes: 
   if (session.aiScoresByMint[token.address]) return;
   if (aiInFlight || Date.now() < aiBackoffUntil) return;
   if (rawFusion < Math.max(52, session.coreConfig.fusionThreshold - 10)) return;
-  if (!process.env.GEMINI_API_KEY) return;
+  if (!process.env.GROK_API_KEY) return;
   aiInFlight = true;
   try {
     const openValue = session.positions.reduce((s, p) => s + p.qty * p.currentPrice, 0);
